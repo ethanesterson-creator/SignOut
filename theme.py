@@ -551,6 +551,13 @@ div[data-testid="stExpander"] summary p { font-weight: 600; font-size: 1rem; col
 .sg-empty { display: flex; align-items: center; gap: var(--s-3); padding: var(--s-4); border-radius: 18px; border: 1px dashed var(--line-strong); background: var(--glass); font-family: var(--font-display); font-size: 1.8rem; font-weight: 800; text-transform: uppercase; letter-spacing: 0.02em; line-height: 1; }
 .sg-empty span { font-family: var(--font-body); font-weight: 400; text-transform: none; letter-spacing: 0; font-size: 1.05rem; color: var(--ink-2); display: block; margin-top: 8px; }
 .sg-dayoff { display: flex; flex-wrap: wrap; gap: var(--s-1) var(--s-4); font-family: var(--font-display); font-size: 1.25rem; font-weight: 700; letter-spacing: 0.03em; text-transform: uppercase; color: var(--ink); padding: 2px 0; }
+.sg-cover { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: var(--s-2); }
+.sg-cover-tile { border: 1px solid var(--line-strong); border-radius: 14px; padding: 8px 12px; background: var(--glass-2); }
+.sg-cover-tile b { display: block; font-family: var(--font-display); font-size: 1.15rem; letter-spacing: 0.03em; text-transform: uppercase; color: var(--ink); }
+.sg-cover-tile span { display: block; font-size: 1rem; color: var(--ink); }
+.sg-cover-tile small { font-size: 0.8rem; color: var(--ink-2); }
+.sg-cover-open { border-color: var(--gold); background: rgba(242,183,5,0.14); }
+.sg-cover-open span { color: var(--gold); font-weight: 600; }
 .sg-note { padding: var(--s-4); border-radius: var(--r); border: 1px dashed var(--line-strong); color: var(--ink-2); font-size: 1.05rem; background: var(--glass); }
 
 /* ---------- sign in/out hero ---------- */

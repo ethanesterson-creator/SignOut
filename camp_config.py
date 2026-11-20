@@ -114,6 +114,11 @@ class CampConfig:
     compact_admin: bool = False           # True: the Admin page is four tabs of collapsible sections instead of one long page
     quiet_code_boxes: bool = False        # True: code boxes are masked text, so the browser never offers to save or generate a password
 
+    # overnight bunk cover: counselors covering a bunk sign in at the head counselor cabin, and
+    # Who's Out shows who covers every bunk. Off by default; needs the camp's list of bunks.
+    bunk_cover: bool = False
+    bunks: tuple = ()
+
     # look: the accent colour that replaces the default sky blue (a #RRGGBB hex). Empty = the default look.
     brand_accent: str = ""
 
@@ -286,6 +291,14 @@ def load(secrets) -> CampConfig:
     vans = tuple(_get(secrets, "vans", d.vans))
     van_labels = dict(_get(secrets, "van_labels", d.van_labels if vans == d.vans else {}))
 
+    bunk_cover = _as_bool(secrets, "bunk_cover", d.bunk_cover)
+    bunks = tuple(str(x).strip() for x in _get(secrets, "bunks", d.bunks) if str(x).strip())
+    if bunk_cover and not bunks:
+        raise ConfigError(
+            "'bunk_cover' is on but there is no 'bunks' list. Add bunks = [\"Bunk 1\", \"Bunk 2\"] "
+            "to this camp's settings, or turn bunk_cover off."
+        )
+
     return CampConfig(
         name=name,
         tagline=str(_get(secrets, "camp_tagline", d.tagline)),
@@ -311,6 +324,8 @@ def load(secrets) -> CampConfig:
         staff_directory=_as_bool(secrets, "staff_directory", d.staff_directory),
         compact_admin=_as_bool(secrets, "compact_admin", d.compact_admin),
         quiet_code_boxes=_as_bool(secrets, "quiet_code_boxes", d.quiet_code_boxes),
+        bunk_cover=bunk_cover,
+        bunks=bunks,
         brand_accent=_as_hex(secrets, "brand_accent", d.brand_accent),
         one_van_per_driver=_as_bool(secrets, "one_van_per_driver", d.one_van_per_driver),
         driver_cert_tracking=_as_bool(secrets, "driver_cert_tracking", d.driver_cert_tracking),

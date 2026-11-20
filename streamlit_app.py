@@ -18,6 +18,7 @@ from gspread.exceptions import APIError, GSpreadException, WorksheetNotFound
 from google.oauth2.service_account import Credentials
 
 import camp_config
+import bunkcover
 import emailalert
 import livecache
 import opswatch
@@ -72,6 +73,7 @@ SHEET_DAYS_OFF = "days_off"  # optional tab; used for the Day Off board (display
 SHEET_SETTINGS = "settings"  # auto-created; holds camp settings and bookkeeping
 SHEET_LOGS_ARCHIVE = "logs_archive"  # auto-created; permanent history moved out of the live tab
 SHEET_VANS_ARCHIVE = "vans_archive"  # auto-created; same idea, for the vans tab
+SHEET_BUNK_COVER = "bunk_cover"  # auto-created; who is covering which bunk each night (only for camps that turn it on)
 SHEET_AUDIT_LOG = "audit_log"  # auto-created; who did which destructive/admin action, and when
 AUDIT_LOG_HEADERS = ["id", "timestamp", "admin", "action", "detail"]
 
@@ -3229,6 +3231,151 @@ def page_sign_in_out(staff_pins: dict, staff_names: list):
     crest_footer()
 
 
+# =================================================
+# OVERNIGHT BUNK COVER (a per-camp setting; see bunkcover.py)
+# =================================================
+def get_bunk_cover_sheet():
+    """The bunk_cover tab, created with its header the first time it is needed."""
+    try:
+        return get_worksheet(SHEET_BUNK_COVER)
+    except WorksheetNotFound:
+        ss = get_spreadsheet()
+        sheet = ss.add_worksheet(title=SHEET_BUNK_COVER, rows=500, cols=len(bunkcover.HEADERS))
+        sheet.update("A1", [list(bunkcover.HEADERS)])
+        try:
+            get_worksheet.clear()
+        except Exception:
+            pass
+        return sheet
+
+
+@st.cache_data(ttl=30)
+def load_bunk_cover_df_cached():
+    try:
+        return read_sheet_df(get_bunk_cover_sheet())
+    except Exception:
+        return pd.DataFrame(columns=bunkcover.HEADERS)
+
+
+def record_bunk_cover(name: str, bunk: str) -> bool:
+    """Save one counselor covering one bunk tonight. True if it was saved."""
+    try:
+        now = datetime.now(TZ)
+        get_bunk_cover_sheet().append_row(
+            [
+                uuid.uuid4().hex[:8],
+                now.isoformat(timespec="seconds"),
+                bunkcover.camp_night(now).isoformat(),
+                name,
+                bunk,
+            ],
+            value_input_option="RAW",
+        )
+        load_bunk_cover_df_cached.clear()
+        return True
+    except Exception:
+        return False
+
+
+def _bunk_cover_now():
+    """(camp night, {bunk: [(name, timestamp), ...]}) for tonight."""
+    night = bunkcover.camp_night(datetime.now(TZ))
+    df = load_bunk_cover_df_cached()
+    rows = df.to_dict("records") if not df.empty else []
+    return night, bunkcover.cover_for_night(rows, night.isoformat())
+
+
+def _cover_clock(stamp: str) -> str:
+    try:
+        return datetime.fromisoformat(stamp).astimezone(TZ).strftime("%I:%M %p").lstrip("0")
+    except Exception:
+        return ""
+
+
+def render_bunk_cover(cover: dict, picked: str = "All bunks"):
+    """One tile per bunk: who is covering it, or a gold 'Nobody yet' tile."""
+    order = bunkcover.bunk_order(CFG.bunks, cover)
+    if picked == "Uncovered only":
+        shown = [b for b in order if not cover.get(b)]
+    elif picked in order:
+        shown = [picked]
+    else:
+        shown = order
+    if not shown:
+        st.markdown("<div class='sg-note'>Every bunk has someone covering it tonight.</div>", unsafe_allow_html=True)
+        return
+    tiles = []
+    for b in shown:
+        people = cover.get(b, [])
+        if people:
+            who = "".join(
+                f"<span>{esc(n)} <small>{esc(_cover_clock(t))}</small></span>" for n, t in people
+            )
+            tiles.append(f"<div class='sg-cover-tile'><b>{esc(b)}</b>{who}</div>")
+        else:
+            tiles.append(f"<div class='sg-cover-tile sg-cover-open'><b>{esc(b)}</b><span>Nobody yet</span></div>")
+    st.markdown(f"<div class='sg-cover'>{''.join(tiles)}</div>", unsafe_allow_html=True)
+
+
+def render_bunk_cover_section():
+    """The Who's Out section: tonight's cover, filterable by bunk."""
+    night, cover = _bunk_cover_now()
+    open_n = len(bunkcover.uncovered(CFG.bunks, cover))
+    total = len(CFG.bunks)
+    section_title(f"Overnight cover, night of {night.strftime('%A')} {night.month}/{night.day}", f"{total - open_n}/{total}")
+    picked = st.selectbox(
+        "Filter by bunk",
+        ["All bunks", "Uncovered only"] + list(CFG.bunks),
+        key="board_bunk_pick",
+        label_visibility="collapsed",
+    )
+    render_bunk_cover(cover, picked or "All bunks")
+
+
+def page_cover_bunk(staff_pins: dict, staff_names: list):
+    """The head counselor cabin page: pick your bunk, type your code, you are covering it."""
+    page_title("Head counselor cabin", "Cover a Bunk")
+    st.caption("Covering a bunk tonight? Pick your bunk, type your code, and press Enter. The office will see you covering it.")
+
+    if "cover_nonce" not in st.session_state:
+        st.session_state["cover_nonce"] = 0
+    n = st.session_state["cover_nonce"]
+
+    flash = st.session_state.pop("cover_flash", "")
+    if flash:
+        big_flash(flash, "in", word="COVERING")
+
+    pin_lookup = build_pin_lookup(staff_pins)
+    with st.form(f"cover_form_{n}", clear_on_submit=False):
+        bunk = st.selectbox("Your bunk", list(CFG.bunks), index=None, placeholder="Choose your bunk", key=f"cover_bunk_{n}")
+        code = code_box("Your code", max_chars=4, key=f"cover_code_{n}")
+        go = st.form_submit_button("COVER THIS BUNK", use_container_width=True)
+
+    if go:
+        if not bunk:
+            st.error("Choose your bunk first.")
+        else:
+            found, err = resolve_code(code, pin_lookup)
+            if err:
+                st.error(err)
+            else:
+                info = get_status_fresh(found)
+                if info and info["status"] == "OUT":
+                    st.error(f"{found}, you are signed out right now. Sign back in on the Sign In / Out page first, then cover your bunk.")
+                elif record_bunk_cover(found, bunk):
+                    st.session_state["cover_nonce"] += 1
+                    st.session_state["cover_flash"] = f"{found} is covering {bunk} tonight."
+                    st.rerun()
+                else:
+                    st.error("Could not save that right now. Please try again.")
+
+    section_title("Covering tonight")
+    _night, cover = _bunk_cover_now()
+    render_bunk_cover(cover)
+    st.caption("Picked the wrong bunk? Pick again. Your latest pick is the one that counts.")
+    crest_footer()
+
+
 def whos_out_empty():
     st.markdown(
         f"<div class='sg-empty'>{flag('in', 40)}<div>Nobody is signed out"
@@ -3316,6 +3463,10 @@ def page_whos_out():
         if day_off_names:
             section_title(f"Day off today, {datetime.now(TZ).strftime('%A')}")
             render_day_off_chips(day_off_names)
+
+        # Overnight bunk cover (a camp setting): who is covering every bunk tonight.
+        if CFG.bunk_cover:
+            render_bunk_cover_section()
 
         # Van status. This board is the one screen meant to sit unattended and
         # be glanced at from across the room, so whether a van is even
@@ -4645,7 +4796,7 @@ def _main_body():
 
     page = st.sidebar.radio(
         "Go to",
-        ["Sign In / Out", "Who's Out", "Vans", "Group Sign-Out", "Admin / History"],
+        ["Sign In / Out", "Who's Out", "Vans"] + (["Cover a Bunk"] if CFG.bunk_cover else []) + ["Group Sign-Out", "Admin / History"],
         key="main_page_radio",
     )
 
@@ -4666,6 +4817,8 @@ def _main_body():
         page_whos_out()
     elif page == "Vans":
         page_vans(staff_pins, staff_names, driver_names)
+    elif page == "Cover a Bunk":
+        page_cover_bunk(staff_pins, staff_names)
     elif page == "Group Sign-Out":
         page_group_signout(staff_pins, staff_names)
     elif page == "Admin / History":
@@ -4695,7 +4848,7 @@ def _main_body():
     # leaves Vans, Group Sign-Out, and Admin, which have no board doing the
     # late check, so they get a light background tick that only fires
     # deadline alerts.
-    if page in ("Vans", "Group Sign-Out", "Admin / History"):
+    if page in ("Vans", "Cover a Bunk", "Group Sign-Out", "Admin / History"):
 
         @st.fragment(run_every=BOARD_REFRESH_SECONDS)
         def heartbeat():
