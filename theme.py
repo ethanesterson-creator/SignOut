@@ -27,6 +27,24 @@ def _mix(rgb, other, t):
     return tuple(round(a + (b - a) * t) for a, b in zip(rgb, other))
 
 
+def _luminance(rgb) -> float:
+    """WCAG relative luminance, 0 (black) to 1 (white)."""
+    def ch(v):
+        v = v / 255
+        return v / 12.92 if v <= 0.03928 else ((v + 0.055) / 1.055) ** 2.4
+    r, g, b = (ch(v) for v in rgb)
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+
+def _ink_for(rgb):
+    """Whichever of white or the dark navy-tinted ink reads better on this accent."""
+    dark = _mix(rgb, (4, 14, 30), 0.80)
+    lum = _luminance(rgb)
+    white_contrast = 1.05 / (lum + 0.05)
+    dark_contrast = (lum + 0.05) / (_luminance(dark) + 0.05)
+    return (255, 255, 255) if white_contrast >= dark_contrast else dark
+
+
 def set_accent(accent: str = ""):
     """Use a camp's accent colour for the flags and bunting. Empty keeps the default."""
     global SKY
@@ -40,7 +58,7 @@ def _overlay(accent: str) -> str:
     stay reserved for status."""
     a = _rgb(accent)
     light = _mix(a, (255, 255, 255), 0.25)
-    ink = _mix(a, (4, 14, 30), 0.80)           # dark text that sits on the accent
+    ink = _ink_for(a)                          # text that sits on the accent: dark on light accents, white on dark ones
     navy2 = _mix((31, 51, 82), a, 0.16)
     navy3 = _mix((31, 51, 82), a, 0.42)
     t = {
