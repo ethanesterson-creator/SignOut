@@ -71,14 +71,21 @@ class Store:
         self._flag_lock = threading.Lock()
         self._load_lock = threading.Lock()
         self.last_error = ""
+        self.fails = 0          # reads that have failed in a row
+        self.failed_at = 0.0
 
     # -- loading -------------------------------------------------------
+    def _note_failure(self, e):
+        self.last_error = repr(e)
+        self.fails += 1
+        self.failed_at = time.time()
     def _load_into_store(self):
         v = self.loader()
         self.value = v
         self.loaded_at = time.time()
         self.dirty = False
         self.last_error = ""
+        self.fails = 0
         return v
 
     def _load_blocking(self, default):
@@ -89,7 +96,7 @@ class Store:
             try:
                 return self._load_into_store()
             except Exception as e:
-                self.last_error = repr(e)
+                self._note_failure(e)
                 log.warning("load %s failed: %r", self.name, e)
                 if self.value is not None:
                     return self.value
@@ -101,7 +108,7 @@ class Store:
                 try:
                     self._load_into_store()
                 except Exception as e:
-                    self.last_error = repr(e)
+                    self._note_failure(e)
                     log.warning("refresh %s failed: %r", self.name, e)
                     # Back off a few seconds instead of hammering a sick API.
                     self.loaded_at = max(self.loaded_at, time.time() - self.ttl + 5)
@@ -116,7 +123,7 @@ class Store:
             try:
                 return self._load_into_store()
             except Exception as e:
-                self.last_error = repr(e)
+                self._note_failure(e)
                 return self.value
 
     def kick(self):
@@ -198,6 +205,26 @@ def prewarm(timeout=25):
             pass
 
 
+# A failed read is retried soon, whether or not anyone is using the app: after 20
+# seconds, then 40, 80, and every 2 minutes after that. Three tries fit inside the
+# 3 minutes the operator alert waits, so one slow reply from Google never alerts.
+RETRY_FIRST_SECONDS = 20
+RETRY_MAX_SECONDS = 120
+
+
+def due_for_refresh(s, now, active) -> bool:
+    """Should the keepalive thread re-read this store now?"""
+    if s.loader is None:
+        return False
+    if s.last_error:
+        wait = min(RETRY_FIRST_SECONDS * 2 ** min(max(s.fails, 1) - 1, 3), RETRY_MAX_SECONDS)
+        return now - s.failed_at >= wait
+    if s.value is None:
+        return False
+    limit = s.ttl if active else max(s.ttl * 6, 90)
+    return now - s.loaded_at > limit or (s.dirty and active)
+
+
 def _keepalive():
     while True:
         time.sleep(1)
@@ -205,10 +232,7 @@ def _keepalive():
             active = (time.time() - _last_touch) < ACTIVE_WINDOW_SECONDS
             now = time.time()
             for s in list(_STORES.values()):
-                if s.value is None or s.loader is None:
-                    continue
-                limit = s.ttl if active else max(s.ttl * 6, 90)
-                if now - s.loaded_at > limit or s.dirty and active:
+                if due_for_refresh(s, now, active):
                     s.kick()
         except Exception:
             pass
