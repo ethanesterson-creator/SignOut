@@ -118,6 +118,9 @@ class CampConfig:
     # Who's Out shows who covers every bunk. Off by default; needs the camp's list of bunks.
     bunk_cover: bool = False
     bunks: tuple = ()
+    # what the board page is called. With bunk cover on it shows more than who is out,
+    # so it defaults to "Office Board" there.
+    board_page_name: str = "Who's Out"
 
     # look: the accent colour that replaces the default sky blue (a #RRGGBB hex). Empty = the default look.
     brand_accent: str = ""
@@ -326,6 +329,8 @@ def load(secrets) -> CampConfig:
         quiet_code_boxes=_as_bool(secrets, "quiet_code_boxes", d.quiet_code_boxes),
         bunk_cover=bunk_cover,
         bunks=bunks,
+        board_page_name=str(_get(secrets, "board_page_name", "") or "").strip()
+        or ("Office Board" if bunk_cover else d.board_page_name),
         brand_accent=_as_hex(secrets, "brand_accent", d.brand_accent),
         one_van_per_driver=_as_bool(secrets, "one_van_per_driver", d.one_van_per_driver),
         driver_cert_tracking=_as_bool(secrets, "driver_cert_tracking", d.driver_cert_tracking),

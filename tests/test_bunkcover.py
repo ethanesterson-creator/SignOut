@@ -75,6 +75,14 @@ def test_config_reads_settings():
     assert on.bunk_cover is True and on.bunks == ("Bunk 1", "Bunk 2")
 
 
+def test_board_page_is_renamed_only_where_bunk_cover_is_on():
+    assert cc.load({}).board_page_name == "Who's Out"
+    on = cc.load({"bunk_cover": True, "bunks": ["Bunk 1"]})
+    assert on.board_page_name == "Office Board"
+    named = cc.load({"bunk_cover": True, "bunks": ["Bunk 1"], "board_page_name": "Camp Board"})
+    assert named.board_page_name == "Camp Board"
+
+
 def test_config_requires_bunks_when_on():
     try:
         cc.load({"bunk_cover": True})

@@ -3396,7 +3396,7 @@ def _reason_filter_mask(reasons: pd.Series, picked: str) -> pd.Series:
 
 
 def page_whos_out():
-    page_title(CFG.board_label, "Who's Out")
+    page_title(CFG.board_label, CFG.board_page_name)
 
     @st.fragment(run_every=BOARD_REFRESH_SECONDS)
     def live_board():
@@ -3703,7 +3703,7 @@ def page_vans(staff_pins: dict, staff_names: list, driver_names: list):
                     freed = signin_everyone_on_van(selected)
                 except Exception:
                     freed = []
-                    st.warning("Van signed in, but linking riders back to the Who's Out board hit a snag.")
+                    st.warning(f"Van signed in, but linking riders back to the {CFG.board_page_name} board hit a snag.")
 
                 # The person returning it is back at camp too, even if they
                 # were not the one the van signed out.
@@ -3812,7 +3812,7 @@ def page_vans(staff_pins: dict, staff_names: list, driver_names: list):
                     signed = auto_signout_for_van([driver], selected)
                     camp_note = f" {driver} signed out of camp." if signed else f" {driver} was already signed out."
                 except Exception:
-                    st.warning("Van saved and alert sent, but linking the driver to the Who's Out board hit a snag.")
+                    st.warning(f"Van saved and alert sent, but linking the driver to the {CFG.board_page_name} board hit a snag.")
 
                 st.session_state["van_form_nonce"] += 1
                 st.session_state["van_selected"] = ""
@@ -4798,10 +4798,12 @@ def _main_body():
         "Go to",
         ["Sign In / Out", "Who's Out", "Vans"] + (["Cover a Bunk"] if CFG.bunk_cover else []) + ["Group Sign-Out", "Admin / History"],
         key="main_page_radio",
+        # The page keeps its internal name; a camp can show it under another one.
+        format_func=lambda p: CFG.board_page_name if p == "Who's Out" else p,
     )
 
     st.sidebar.markdown("---")
-    st.sidebar.caption("The Who's Out and Vans boards refresh on their own every minute.")
+    st.sidebar.caption(f"The {CFG.board_page_name} and Vans boards refresh on their own every minute.")
 
     staff_pins, staff_names, driver_names = get_staff_pins_and_lists()
 
